@@ -15,6 +15,7 @@ Bカート ──Webhook(POST)──▶ この中継サーバー ──APNs─�
 - `POST /devices/unregister` … `{ deviceToken, memberId? }` で端末を登録解除(更新版アプリがログアウト時に呼ぶ想定)
 - `POST /webhook/bcart` … BカートWebhookを受信し、対象会員の端末へプッシュ送信
 - `POST /push/test` … 動作確認用の手動テスト送信(**管理者のみ**: `X-Admin-Token` 必須)
+- `GET /news` … アプリの「お知らせ」一覧(公開・読み取り専用。`data/news.json` を配信。ETag 対応)
 - `GET /healthz` … 死活監視
 - SQLite による会員⇄端末の対応表 + Webhook冪等処理(重複イベント除去)
 
@@ -63,7 +64,44 @@ curl -X POST localhost:8080/push/test \
   -d '{"memberId":"1001","title":"テスト","body":"届きましたか？"}'
 ```
 
-テスト実行: `npm test`(Node 20+ の `node --test`。ポート不要)。
+テスト実行: `npm test`(`test/*.test.js` のみ。**実機へのプッシュは送りません**)。
+実機へのテスト送信は別コマンドです(1会員の端末にだけ送ります):
+
+```bash
+npm run push-test -- <memberId> [タイトル] [本文] [newsId]
+```
+
+---
+
+## お知らせ(GET /news)
+
+アプリのベルマークから見られる「お知らせ」は、サーバーの **`data/news.json`** をそのまま配信します。
+ファイルを書き換えて保存するだけで反映されます(再起動・アプリ更新は不要。アプリ側は最大1分ほどで更新)。
+
+```bash
+cd ~/kemashop/bcart-relay-server
+cp examples/news.example.json data/news.json   # 初回のみ(サンプル3件。"【サンプル】" を書き換える)
+nano data/news.json                            # 編集して保存
+npm run news:check                             # 書式チェック(何も送信しません)
+curl -s https://relay.kema.hair/news | head -c 300   # 配信内容の確認
+```
+
+1件の書式:
+
+| キー | 必須 | 内容 |
+|------|------|------|
+| `id` | ○ | 英数字・`-`・`_`(64文字以内・重複不可)。**公開後は変えない**(既読管理に使う) |
+| `date` | ○ | `"2026-12-01"` 形式。新しい順に並ぶ |
+| `category` | ○ | 例: `重要` / `新商品` / `講習会` / `営業日` / `配送`(20文字以内) |
+| `title` | ○ | 100文字以内 |
+| `body` | ○ | 本文(改行は `\n`)。5000文字以内 |
+| `imageUrl` | - | `https://...` か、`public/news/` に置いた画像なら `"/assets/news/ファイル名.jpg"`。無ければ `null` |
+| `important` | - | `true` にすると、アプリ起動時に1回だけカードで表示 |
+| `linkUrl` | - | 「詳しく見る」ボタンの行き先(`https://` のみ)。ショップのURLならアプリ内で開く |
+
+- 書式が間違った項目は配信から外れ、ログ(`pm2 logs bcart-relay`)に理由が出ます。JSON自体が壊れた場合は、直前の正しい内容を配信し続けます。
+- 一斉配信(管理画面)で「お知らせID」を入れると、通知をタップしたときにそのお知らせが開きます。
+- ファイルが無い場合は空の一覧を返します。
 
 ---
 

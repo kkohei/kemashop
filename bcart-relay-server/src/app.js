@@ -8,6 +8,7 @@ import { store } from './db.js';
 import { sendToDevices } from './push.js';
 import { safeEqual, redactKey, redactKeys } from './util.js';
 import { verifyWebhook } from './webhook.js';
+import { createNewsSource, DEFAULT_NEWS_FILE } from './news.js';
 // bcart.js(受注API取得)は再入荷ポーリング等の将来拡張用。ここでは未使用。
 
 export const app = express();
@@ -48,6 +49,7 @@ const limitAdminStrict = limiter(MIN, 10);
 // 認証失敗(401/503)だけを数える。成功リクエストは対象外 → ブルートフォース対策
 const limitAuthFail = limiter(15 * MIN, 10, { skipSuccessfulRequests: true });
 const limitPushTest = limiter(MIN, 10);
+const limitNews = limiter(MIN, 120);
 
 // ---- ヘルスチェック ----
 app.get('/healthz', (_req, res) => res.json({ ok: true }));
@@ -55,6 +57,26 @@ app.get('/healthz', (_req, res) => res.json({ ok: true }));
 // ---- 静的ファイル配信(告知記事の画像など) ----
 const publicDir = fileURLToPath(new URL('../public', import.meta.url));
 app.use('/assets', express.static(publicDir, { maxAge: '7d' }));
+
+// ---- お知らせ(公開・読み取り専用) ----
+// data/news.json(NEWS_FILE で変更可)を検証して配信する。ファイルを書き換えれば再起動なしで反映。
+// ETag 付き: アプリは If-None-Match を送り、変更が無ければ 304(本文なし)で済む。
+const newsSource = createNewsSource(config.newsFile || DEFAULT_NEWS_FILE);
+export const NEWS_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+app.get('/news', limitNews, (req, res) => {
+  const { body, etag } = newsSource.get();
+  res.set({
+    ETag: etag,
+    'Cache-Control': 'public, max-age=60, stale-while-revalidate=300',
+    'Access-Control-Allow-Origin': '*',
+  });
+  const inm = req.get('If-None-Match');
+  if (inm && inm.split(/\s*,\s*/).some((t) => t.replace(/^W\//, '') === etag)) {
+    return res.status(304).end();
+  }
+  res.type('application/json; charset=utf-8').send(body);
+});
 
 // ---- アプリ認証(段階移行) ----
 // 新: X-App-Token == APP_REGISTER_SECRET なら認証済み。
@@ -145,15 +167,18 @@ app.post(
   limitAuthFail,
   requireAdmin,
   wrap(async (req, res) => {
-    const { title, body } = req.body || {};
+    const { title, body, newsId } = req.body || {};
     if (!title || !body) {
       return res.status(400).json({ ok: false, error: 'title と body は必須です' });
+    }
+    if (newsId != null && newsId !== '' && (typeof newsId !== 'string' || !NEWS_ID_RE.test(newsId))) {
+      return res.status(400).json({ ok: false, error: 'newsId が不正です' });
     }
     const devices = store.allDevices();
     if (devices.length === 0) {
       return res.json({ ok: true, sent: 0, failed: 0, removed: 0 });
     }
-    const { results, invalid } = await sendToDevices(devices, { title, body, data: { url: '/' } });
+    const { results, invalid } = await sendToDevices(devices, { title, body, data: { url: '/', ...(newsId ? { newsId } : {}) } });
     invalid.forEach((t) => store.removeToken(t));
     const sent = results.filter((r) => r.ok).length;
     store.addBroadcast({ title, body, sentCount: sent });
@@ -178,13 +203,16 @@ app.post(
   limitAuthFail,
   requireAdmin,
   wrap(async (req, res) => {
-    const { memberId, title = 'テスト通知', body = 'これはテストです' } = req.body || {};
+    const { memberId, title = 'テスト通知', body = 'これはテストです', newsId } = req.body || {};
     if (!memberId) return res.status(400).json({ ok: false, error: 'memberId は必須です' });
+    if (newsId != null && newsId !== '' && (typeof newsId !== 'string' || !NEWS_ID_RE.test(newsId))) {
+      return res.status(400).json({ ok: false, error: 'newsId が不正です' });
+    }
     const devices = store.devicesForMember(memberId);
     if (devices.length === 0) {
       return res.status(404).json({ ok: false, error: 'この会員の端末が登録されていません' });
     }
-    const { results, invalid } = await sendToDevices(devices, { title, body });
+    const { results, invalid } = await sendToDevices(devices, { title, body, ...(newsId ? { data: { newsId } } : {}) });
     invalid.forEach((t) => store.removeToken(t));
     res.json({ ok: true, sent: devices.length, results, removed: invalid.length });
   })

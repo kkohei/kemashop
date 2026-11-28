@@ -73,6 +73,8 @@
     <input id="title" placeholder="例: 夏季セールのお知らせ" maxlength="50">
     <label>本文</label>
     <textarea id="body" placeholder="例: 本日から全品10%OFF! アプリからぜひご注文ください。" maxlength="200"></textarea>
+    <label>お知らせID(任意)</label>
+    <input id="newsId" placeholder="例: 2026-newyear(通知をタップするとそのお知らせが開きます)" maxlength="64">
     <button id="sendBtn">全員に送信</button>
     <div class="msg" id="sendMsg"></div>
   </div>
@@ -185,18 +187,20 @@ document.getElementById('loginForm').addEventListener('submit', function (e) {
 document.getElementById('sendBtn').addEventListener('click', function () {
   var title = document.getElementById('title').value.trim();
   var body = document.getElementById('body').value.trim();
+  var newsId = document.getElementById('newsId').value.trim();
   var msg = document.getElementById('sendMsg');
   if (!title || !body) { msg.textContent = 'タイトルと本文を入力してください'; msg.className = 'msg ng'; return; }
   if (!confirm('全ユーザーに送信します。よろしいですか?\n\n【' + title + '】\n' + body)) return;
 
   var btn = document.getElementById('sendBtn');
   btn.disabled = true; msg.textContent = '送信中...'; msg.className = 'msg';
-  api('/admin/broadcast', { method: 'POST', body: JSON.stringify({ title: title, body: body }) })
+  api('/admin/broadcast', { method: 'POST', body: JSON.stringify(newsId ? { title: title, body: body, newsId: newsId } : { title: title, body: body }) })
     .then(function (r) {
       msg.textContent = r.sent + '台に送信しました' + (r.failed ? '(失敗 ' + r.failed + ')' : '');
       msg.className = 'msg ok';
       document.getElementById('title').value = '';
       document.getElementById('body').value = '';
+      document.getElementById('newsId').value = '';
       refresh();
     })
     .catch(function () { msg.textContent = '送信に失敗しました'; msg.className = 'msg ng'; })

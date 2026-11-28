@@ -26,6 +26,9 @@ export const config = {
   // DB パス(テスト時は :memory: や一時ファイルを指定可)。既定 data/relay.sqlite
   dbPath: process.env.RELAY_DB_PATH || '',
 
+  // お知らせ(GET /news)の元ファイル。既定 data/news.json(サーバーフォルダ基準)
+  newsFile: process.env.NEWS_FILE || '',
+
   webhook: {
     // Bカートの Bcart-Signature を検証するための署名シークレット(Webhook登録時に設定する値)
     signingSecret: process.env.BCART_WEBHOOK_SIGNING_SECRET || '',
