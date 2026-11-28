@@ -59,6 +59,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let info = response.notification.request.content.userInfo
         // 検証(店舗ホスト/相対パスのみ)は DeepLinkInbox 内で行う
         DeepLinkInbox.shared.push(info["url"] as? String)
+        // お知らせID付きの通知なら、そのお知らせを開く(解錠後)
+        if let newsId = info["newsId"] as? String, NewsStore.isValidID(newsId) {
+            Task { @MainActor in NewsStore.shared.pendingOpenID = newsId }
+        }
         completionHandler()
     }
 }
