@@ -38,3 +38,30 @@
 - この開発環境(Claude Codeクラウド)からは kema.i17.bcart.jp へ直接アクセス不可(ネットワークポリシー制限)。
   Bカート管理画面の操作はユーザーに依頼すること。
 - シークレット類(.env / APNs .p8 / トークン)はリポジトリに含めない。
+
+## 進行中の作業と引き継ぎ(2026-11-29 時点・Grok Bot「KEMAPROSHOP」と共同作業)
+
+このリポジトリは Claude Code と Grok Bot(KEMAPROSHOP)の両方で作業している。作業前に `git fetch` して下記ブランチ/PRの状態を確認し、重複作業を避けること。
+
+### 未マージのPR(マージはオーナーの確認後のみ)
+| PR | ブランチ → ベース | 内容 |
+|----|------|------|
+| #2 | `fix/relay-security` → 本ブランチ | 中継サーバーのWebhook署名検証強化 等。VPSはこのブランチで稼働中 |
+| #1 | `design/top-ivory-minimal` → 本ブランチ | TOP/ロック画面デザインB(アイボリー・ミニマル) |
+| #3 | `fix/ios-webview` → `design/top-ivory-minimal` | iOS WebView修正、アプリアイコンD4、背景アニメーション(光だまり・光の帯・金の粒子) |
+| #4 | `fix/android` → 本ブランチ | Android修正 |
+| #6 | `feat/news-ios` → `fix/ios-webview` | iOS お知らせ機能(ガラスのベルA・一覧/詳細ズーム遷移・起動時カード) |
+| #5 | `feat/news` → 本ブランチ | 中継サーバー `GET /news`(data/news.json配信)・`npm test` で実プッシュを送らない修正 |
+
+推奨マージ順: #2 → #1 → #3(ベースを本ブランチに変更してから)→ #6(同上)→ #5 → #4
+
+### Mac / Xcode の構成(重要)
+- Xcodeプロジェクト: `~/kemashop/bcart-ios-app/BcartApp/Bcartapp/Bcartapp.xcodeproj`(リポジトリ外管理・未コミット)
+- `BcartApp/Bcartapp/` の8つの .swift(AppConfig, AppDelegate, BcartApp, BcartWebView, BiometricGate, DeviceRegistration, KeychainStore, RootView)は `../X.swift` へのシンボリックリンク。**新しい .swift ファイルを作ってもビルドされない**ので、既存ファイル内に追加すること。
+- アプリアイコンは `BcartApp/Resources/AppIcon.appiconset` を Xcode の `Assets.xcassets` にコピーして使用。
+- デプロイターゲット iOS 18.6。バージョン 1.3(ビルド6)。※App Storeは「1.02」を1.2と同一視するので注意。
+
+### ルール
+- KEMAロゴ(Kマーク・KEMAワードマーク・罫線・タグライン)は画像そのまま使用。拡大縮小と色変更のみ可、文字の組み直し禁止。
+- マージ・VPSへのデプロイはオーナー確認後のみ。
+- オーナーは日本語・git初心者。手順は具体的なコマンドで丁寧に。
