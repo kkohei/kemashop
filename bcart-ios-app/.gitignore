@@ -1,0 +1,7 @@
+# Xcode: 個人ごとの設定やビルド生成物はコミットしない
+xcuserdata/
+*.xcuserstate
+DerivedData/
+build/
+.DS_Store
+*.xcworkspace/xcuserdata/

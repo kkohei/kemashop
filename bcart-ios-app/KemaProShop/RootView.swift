@@ -324,9 +324,7 @@ struct KemaLogoMark: View {
     var body: some View {
         VStack(spacing: 0) {
             // 公式ロゴ(黒・透過PNG)。再タイプセットや加工は行わないこと。
-            // 【Mac側セットアップ】git pull → Xcode で Assets.xcassets を開き、
-            // bcart-ios-app/BcartApp/Resources/kema-logo.imageset フォルダを Assets.xcassets にドラッグ。
-            // セット名が "kema-logo"(下の Image 名と完全一致)であることを確認して再ビルド。
+            // 画像は bcart-ios-app/KemaProShop/Assets.xcassets/kema-logo.imageset(セット名は下の Image 名と完全一致)。
             Image("kema-logo")
                 .resizable()
                 .scaledToFit()
