@@ -6,7 +6,12 @@ Bカートを **WKWebView** で包み、**Face ID/Touch ID 解錠** と **APNs �
 ## 構成
 
 ```
-BcartApp/
+bcart-ios-app/
+├── KemaProShop.xcodeproj   Xcodeプロジェクト(これを開く)
+├── KemaProShop/            アプリ本体(このフォルダ内のファイルは自動でビルド対象)
+│   ├── Assets.xcassets     アプリアイコン(D4)・kema-logo・AccentColor
+│   ├── Info.plist          Face ID説明文・バックグラウンド通知・日本語
+│   ├── KemaProShop.entitlements  プッシュ通知(aps-environment)
 ├── BcartApp.swift          @main エントリ + アプリ状態(AppState)
 ├── AppDelegate.swift       APNs登録・通知ハンドリング
 ├── AppConfig.swift         BカートURL・中継サーバーURL等の設定 ← 要編集
@@ -37,33 +42,23 @@ BcartApp/
 - 既読・表示済みの管理は UserDefaults です(`news.readIDs` / `news.knownIDs` / `news.launchShownIDs`)。
 - 通知の `newsId` は、タップするとそのお知らせを開きます。ロック中のときは解錠後に開きます。
 - iOS 26 以降は `glassEffect`(Liquid Glass)、それ以前はすりガラスで表示します。「視差効果を減らす」がオンのときは、揺れ・波紋・ズームを使いません。
-- コードは `RootView.swift` の「お知らせ(News)」セクションにまとめています。Xcode プロジェクトが既存の8ファイルだけをコンパイルするためです。
+- コードは `RootView.swift` の「お知らせ(News)」セクションにあります。
 
 ---
 
-## Xcode プロジェクトの作り方
+## Xcode プロジェクト
 
-このフォルダにはソースのみを置いています。`.xcodeproj` は各自の環境で作成してください。
+`bcart-ios-app/KemaProShop.xcodeproj` をダブルクリックで開き、スキーム **KemaProShop** を選んで実行します。
 
-1. Xcode → **Create New Project** → iOS → **App**
-   - Interface: **SwiftUI** / Language: **Swift**
-   - Product Name: `BcartApp` / Bundle ID: 例 `jp.kemashop.bcart`
-2. 生成された雛形の `ContentView.swift` と `xxxApp.swift` を削除し、`BcartApp/` 内の `.swift` を全てプロジェクトに追加(Add Files to…)
-3. `AppConfig.swift` を編集:
-   - `bcartURL` … あなたのBカート店舗URL
-   - `relayBaseURL` … 中継サーバー(XServer VPS)のURL
-   - `KeychainStore.service` の `jp.example.bcart` を実際の Bundle ID に合わせる
+- `KemaProShop/` フォルダは Xcode の「同期フォルダ」です。ここに `.swift` や画像を置けば、Xcode 側の追加操作なしでビルド対象になります。
+- Bundle ID `kema.Bcartapp` / Team `L52PXM4643` / 自動署名 / iPhone+iPad / iOS 18.6 以上 / バージョン 1.3(ビルド 6)。
+- Push Notifications(`KemaProShop.entitlements`)と Background Modes → Remote notifications(`Info.plist` の `UIBackgroundModes`)は設定済み。
+- 個人設定(`xcuserdata`)やビルド生成物は `.gitignore` で除外しています。
 
-### 必要な Capability / 権限
-
-**Signing & Capabilities** で以下を追加:
-- **Push Notifications**(`aps-environment` エンタイトルメントが付く)
-- **Background Modes** → **Remote notifications** にチェック
-
-**Info.plist** に以下を追加:
-```xml
-<key>NSFaceIDUsageDescription</key>
-<string>ログインを保護するために Face ID を使用します</string>
+コマンドで確認するとき:
+```bash
+cd bcart-ios-app
+xcodebuild -project KemaProShop.xcodeproj -scheme KemaProShop -destination 'generic/platform=iOS Simulator' build
 ```
 
 > ATS(App Transport Security)は HTTPS のみで動くため、Bカートも中継サーバーも **https** であれば追加設定は不要です。
@@ -91,18 +86,9 @@ Apple Developer → Keys で **APNs用 .p8 キー** を発行し、Key ID / Team
 
 ---
 
-## ロゴ画像の追加(新しいウェルカム画面用)
+## ロゴ画像
 
-ウェルカム画面(アイボリー・ミニマル)は公式ロゴ `Image("kema-logo")` を使います。Mac側で次の手順を行ってください。
-
-1. `cd ~/kemashop && git pull`
-2. Xcode で `Assets.xcassets` を開く
-3. リポジトリの `bcart-ios-app/BcartApp/Resources/kema-logo.imageset` フォルダを `Assets.xcassets` にドラッグ
-   (または、名前をちょうど `kema-logo` にした Image Set を作成し、`@2x` / `@3x` の PNG を入れる)
-4. セット名が `kema-logo` であることを確認(コードの `Image("kema-logo")` と一致が必要)
-5. ビルドして実行
-
-既存の `logo` セットがある場合はそのままで構いません(新コードでは使用しません)。
+ウェルカム画面は公式ロゴ `Image("kema-logo")` を使います。画像は `KemaProShop/Assets.xcassets/kema-logo.imageset` に入っています(Kマーク・ワードマーク・罫線・タグラインを含む公式ロゴ。拡大縮小と色変更以外の加工はしないこと)。黒版の元画像は `design/kema-logo-black.png`。
 
 ---
 

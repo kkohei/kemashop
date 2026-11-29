@@ -31,7 +31,7 @@
 - 出荷通知: Bカートで発送状況を「発送済」にすると自動でプッシュ送信(logistics[].status === '発送済')
 - 会員の識別キー: customer_id と customer_email の両方で端末照合
 - サーバー反映手順: `ssh xserver` → `cd ~/kemashop/bcart-relay-server && git pull && pm2 restart bcart-relay`
-- iOSアプリはXcodeがリポジトリのファイルを「参照」しているため、Mac側は `cd ~/kemashop && git pull` → Xcodeで再ビルドのみ
+- iOSアプリのXcodeプロジェクトはリポジトリ内(`bcart-ios-app/KemaProShop.xcodeproj`)。Mac側は `git pull` → Xcodeで再ビルドのみ
 
 ## 注意
 
@@ -56,10 +56,12 @@
 推奨マージ順: #2 → #1 → #3(ベースを本ブランチに変更してから)→ #6(同上)→ #5 → #4
 
 ### Mac / Xcode の構成(重要)
-- Xcodeプロジェクト: `~/kemashop/bcart-ios-app/BcartApp/Bcartapp/Bcartapp.xcodeproj`(リポジトリ外管理・未コミット)
-- `BcartApp/Bcartapp/` の8つの .swift(AppConfig, AppDelegate, BcartApp, BcartWebView, BiometricGate, DeviceRegistration, KeychainStore, RootView)は `../X.swift` へのシンボリックリンク。**新しい .swift ファイルを作ってもビルドされない**ので、既存ファイル内に追加すること。
-- アプリアイコンは `BcartApp/Resources/AppIcon.appiconset` を Xcode の `Assets.xcassets` にコピーして使用。
-- デプロイターゲット iOS 18.6。バージョン 1.3(ビルド6)。※App Storeは「1.02」を1.2と同一視するので注意。
+- Xcodeプロジェクトはリポジトリ内: `bcart-ios-app/KemaProShop.xcodeproj`(スキーム `KemaProShop`)。`feat/xcode-project` ブランチで追加(PR #6 の上に積んである)。
+- アプリのソース・アセットは `bcart-ios-app/KemaProShop/`。Xcodeの「同期フォルダ」なので、**新しい .swift ファイルをここに置けばそのままビルド対象**(pbxproj の編集不要)。`Info.plist` だけは membershipExceptions で除外済み。
+- アセット: `KemaProShop/Assets.xcassets`(AppIcon=D4、kema-logo、AccentColor)。
+- Bundle ID `kema.Bcartapp`、Team `L52PXM4643`、自動署名、iPhone+iPad、iOS 18.6、バージョン 1.3(ビルド6)。※App Storeは「1.02」を1.2と同一視するので注意。
+- 確認コマンド: `cd bcart-ios-app && xcodebuild -project KemaProShop.xcodeproj -scheme KemaProShop -destination 'generic/platform=iOS Simulator' build`
+- 旧構成(シンボリックリンク方式の `BcartApp/Bcartapp/Bcartapp.xcodeproj`、リポジトリ外)は廃止。オーナーのMacの `~/kemashop` に旧プロジェクトがバックアップとして残っている場合があるが、今後は使わない。
 
 ### ルール
 - KEMAロゴ(Kマーク・KEMAワードマーク・罫線・タグライン)は画像そのまま使用。拡大縮小と色変更のみ可、文字の組み直し禁止。
