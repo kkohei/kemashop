@@ -28,6 +28,8 @@ export const config = {
 
   // お知らせ(GET /news)の元ファイル。既定 data/news.json(サーバーフォルダ基準)
   newsFile: process.env.NEWS_FILE || '',
+  // 管理画面でアップロードした画像の保存先。既定 public/news(/assets/news/ で配信)
+  newsImageDir: process.env.NEWS_IMAGE_DIR || '',
 
   webhook: {
     // Bカートの Bcart-Signature を検証するための署名シークレット(Webhook登録時に設定する値)

@@ -8,7 +8,10 @@ import { store } from './db.js';
 import { sendToDevices } from './push.js';
 import { safeEqual, redactKey, redactKeys } from './util.js';
 import { verifyWebhook } from './webhook.js';
-import { createNewsSource, DEFAULT_NEWS_FILE } from './news.js';
+import {
+  createNewsSource, DEFAULT_NEWS_FILE, readRawItems, writeItemsAtomic, buildItem, newId, validateItem, NEWS_IMAGE_PREFIX,
+} from './news.js';
+import crypto from 'node:crypto';
 // bcart.js(受注API取得)は再入荷ポーリング等の将来拡張用。ここでは未使用。
 
 export const app = express();
@@ -47,15 +50,24 @@ const limitWebhook = limiter(MIN, 120); // Bカートの実トラフィックに
 const limitAdminGeneral = limiter(MIN, 60);
 const limitAdminStrict = limiter(MIN, 10);
 // 認証失敗(401/503)だけを数える。成功リクエストは対象外 → ブルートフォース対策
-const limitAuthFail = limiter(15 * MIN, 10, { skipSuccessfulRequests: true });
+// (400/404/413/415 など入力ミスは数えない: お知らせの入力ミスで管理画面から締め出されないように)
+const limitAuthFail = limiter(15 * MIN, 10, {
+  skipSuccessfulRequests: true,
+  requestWasSuccessful: (_req, res) => res.statusCode !== 401 && res.statusCode !== 503,
+});
 const limitPushTest = limiter(MIN, 10);
 const limitNews = limiter(MIN, 120);
+const limitAdminNews = limiter(MIN, 90);
+const limitAdminUpload = limiter(MIN, 20);
 
 // ---- ヘルスチェック ----
 app.get('/healthz', (_req, res) => res.json({ ok: true }));
 
 // ---- 静的ファイル配信(告知記事の画像など) ----
 const publicDir = fileURLToPath(new URL('../public', import.meta.url));
+const newsImageDir = config.newsImageDir ? path.resolve(config.newsImageDir) : path.join(publicDir, 'news');
+// アップロード画像はファイル名が毎回変わる(内容が同じ名前で入れ替わらない)ので長めにキャッシュしてよい
+app.use('/assets/news', express.static(newsImageDir, { maxAge: '7d' }));
 app.use('/assets', express.static(publicDir, { maxAge: '7d' }));
 
 // ---- お知らせ(公開・読み取り専用) ----
@@ -160,6 +172,26 @@ app.post('/admin/deletion-handled', limitAdminStrict, limitAuthFail, requireAdmi
   res.json({ ok: true });
 });
 
+// プッシュ送信関数(テストで差し替えて「実際には送らない」ことを保証する)
+let pushSender = sendToDevices;
+export function setPushSender(fn) {
+  pushSender = fn || sendToDevices;
+}
+
+/** 全端末への一斉配信(管理画面の一斉配信とお知らせの「同時に通知」で共用) */
+async function broadcastToAll({ title, body, newsId }) {
+  const devices = store.allDevices();
+  if (devices.length === 0) {
+    return { ok: true, sent: 0, failed: 0, removed: 0 };
+  }
+  const { results, invalid } = await pushSender(devices, { title, body, data: { url: '/', ...(newsId ? { newsId } : {}) } });
+  invalid.forEach((t) => store.removeToken(t));
+  const sent = results.filter((r) => r.ok).length;
+  store.addBroadcast({ title, body, sentCount: sent });
+  console.log(`[broadcast] "${title}" 送信=${sent} 失敗=${results.length - sent} 無効削除=${invalid.length}`);
+  return { ok: true, sent, failed: results.length - sent, removed: invalid.length };
+}
+
 // 全端末への一斉配信
 app.post(
   '/admin/broadcast',
@@ -174,17 +206,156 @@ app.post(
     if (newsId != null && newsId !== '' && (typeof newsId !== 'string' || !NEWS_ID_RE.test(newsId))) {
       return res.status(400).json({ ok: false, error: 'newsId が不正です' });
     }
-    const devices = store.allDevices();
-    if (devices.length === 0) {
-      return res.json({ ok: true, sent: 0, failed: 0, removed: 0 });
-    }
-    const { results, invalid } = await sendToDevices(devices, { title, body, data: { url: '/', ...(newsId ? { newsId } : {}) } });
-    invalid.forEach((t) => store.removeToken(t));
-    const sent = results.filter((r) => r.ok).length;
-    store.addBroadcast({ title, body, sentCount: sent });
-    console.log(`[broadcast] "${title}" 送信=${sent} 失敗=${results.length - sent} 無効削除=${invalid.length}`);
-    res.json({ ok: true, sent, failed: results.length - sent, removed: invalid.length });
+    res.json(await broadcastToAll({ title, body, newsId }));
   })
+);
+
+// ---- 管理画面: お知らせの作成・編集・削除・画像アップロード ----
+// 認証は他の管理APIと同じ X-Admin-Token(カスタムヘッダー)。カスタムヘッダーは別サイトのフォーム/
+// <img> 等からは付けられず、CORS も許可していない(/admin/* には Access-Control-* を返さない)ので、
+// CSRF にも安全。/news(公開GET)だけが読み取り専用で CORS を許可している。
+const adminNewsGuard = [limitAdminNews, limitAuthFail, requireAdmin];
+const NEWS_IMAGE_MAX = 5 * 1024 * 1024;
+const IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+
+/** ファイル先頭のバイトで実際の形式を判定(Content-Type の自己申告は信用しない) */
+export function sniffImage(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpg';
+  if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';
+  if (buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') return 'webp';
+  return null;
+}
+
+function loadNewsForWrite(res) {
+  const r = readRawItems(newsSource.file);
+  if (r.broken) {
+    res.status(409).json({ ok: false, error: `news.json が壊れているため保存できません(${r.broken})。バックアップ news.json.bak を確認してください` });
+    return null;
+  }
+  return r.items;
+}
+
+const todayJst = () => new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+
+/** 他の項目から参照されなくなった、管理画面アップロード画像を消す */
+function cleanupImage(url, items) {
+  if (typeof url !== 'string' || !url.startsWith(NEWS_IMAGE_PREFIX)) return;
+  const name = path.basename(url);
+  if (name !== url.slice(NEWS_IMAGE_PREFIX.length) || !/^[A-Za-z0-9._-]+$/.test(name)) return;
+  if (items.some((i) => i && i.imageUrl === url)) return;
+  try {
+    fs.unlinkSync(path.join(newsImageDir, name));
+  } catch {}
+}
+
+function pushTextFor(item) {
+  const oneLine = String(item.body || '').replace(/\s+/g, ' ').trim();
+  return { title: item.title.slice(0, 50), body: (oneLine || item.category).slice(0, 100), newsId: item.id };
+}
+
+async function maybePush(wantPush, item) {
+  if (wantPush !== true) return undefined;
+  try {
+    const r = await broadcastToAll(pushTextFor(item));
+    return { ok: true, sent: r.sent, failed: r.failed };
+  } catch (err) {
+    console.error('[news] プッシュ送信に失敗(お知らせは保存済み):', err.message);
+    return { ok: false, error: 'push-failed' };
+  }
+}
+
+// 一覧(新しい順。不正な項目にも errors を付けて返す)
+app.get('/admin/news', ...adminNewsGuard, (_req, res) => {
+  const r = readRawItems(newsSource.file);
+  if (r.broken) return res.json({ ok: true, broken: r.broken, items: [], today: todayJst() });
+  const items = r.items
+    .map((it, i) => ({ it, i }))
+    .sort((a, b) => {
+      const da = String(a.it?.date || ''), db = String(b.it?.date || '');
+      return da === db ? a.i - b.i : da < db ? 1 : -1;
+    })
+    .map(({ it }) => ({ ...it, errors: validateItem(it) }));
+  res.json({ ok: true, items, today: todayJst() });
+});
+
+app.post(
+  '/admin/news',
+  ...adminNewsGuard,
+  wrap(async (req, res) => {
+    const items = loadNewsForWrite(res);
+    if (!items) return;
+    const input = req.body || {};
+    const date = typeof input.date === 'string' && input.date ? input.date : todayJst();
+    const id = newId(date, new Set(items.map((i) => i && i.id)));
+    const built = buildItem({ ...input, date }, id);
+    if (built.errors) return res.status(400).json({ ok: false, error: built.errors.join(' / ') });
+    writeItemsAtomic(newsSource.file, [built.item, ...items]);
+    newsSource.invalidate();
+    console.log(`[news] 作成 ${id}`);
+    res.json({ ok: true, item: built.item, push: await maybePush(input.push, built.item) });
+  })
+);
+
+app.put(
+  '/admin/news/:id',
+  ...adminNewsGuard,
+  wrap(async (req, res) => {
+    if (!NEWS_ID_RE.test(req.params.id)) return res.status(400).json({ ok: false, error: 'id が不正です' });
+    const items = loadNewsForWrite(res);
+    if (!items) return;
+    const idx = items.findIndex((i) => i && i.id === req.params.id);
+    if (idx < 0) return res.status(404).json({ ok: false, error: 'お知らせが見つかりません' });
+    const built = buildItem(req.body || {}, req.params.id);
+    if (built.errors) return res.status(400).json({ ok: false, error: built.errors.join(' / ') });
+    const old = items[idx];
+    const next = items.slice();
+    next[idx] = built.item;
+    writeItemsAtomic(newsSource.file, next);
+    newsSource.invalidate();
+    if (old?.imageUrl !== built.item.imageUrl) cleanupImage(old?.imageUrl, next);
+    console.log(`[news] 更新 ${req.params.id}`);
+    res.json({ ok: true, item: built.item, push: await maybePush((req.body || {}).push, built.item) });
+  })
+);
+
+app.delete('/admin/news/:id', ...adminNewsGuard, (req, res) => {
+  if (!NEWS_ID_RE.test(req.params.id)) return res.status(400).json({ ok: false, error: 'id が不正です' });
+  const items = loadNewsForWrite(res);
+  if (!items) return;
+  const idx = items.findIndex((i) => i && i.id === req.params.id);
+  if (idx < 0) return res.status(404).json({ ok: false, error: 'お知らせが見つかりません' });
+  const removed = items[idx];
+  const next = items.filter((_, i) => i !== idx);
+  writeItemsAtomic(newsSource.file, next);
+  newsSource.invalidate();
+  cleanupImage(removed?.imageUrl, next);
+  console.log(`[news] 削除 ${req.params.id}`);
+  res.json({ ok: true });
+});
+
+// 画像アップロード(生バイナリ。Content-Type: image/jpeg|png|webp、5MBまで)。
+// 保存名はサーバーが決める(元のファイル名は使わない)。
+app.post(
+  '/admin/news/image',
+  limitAdminUpload,
+  limitAuthFail,
+  requireAdmin,
+  express.raw({ type: Object.keys(IMAGE_TYPES), limit: NEWS_IMAGE_MAX }),
+  (req, res) => {
+    const declared = IMAGE_TYPES[(req.get('Content-Type') || '').split(';')[0].trim().toLowerCase()];
+    if (!declared || !Buffer.isBuffer(req.body) || req.body.length === 0) {
+      return res.status(415).json({ ok: false, error: '画像は JPEG / PNG / WebP のみアップロードできます' });
+    }
+    const real = sniffImage(req.body);
+    if (!real || real !== declared) {
+      return res.status(415).json({ ok: false, error: '画像ファイルとして読めませんでした(JPEG / PNG / WebP のみ)' });
+    }
+    fs.mkdirSync(newsImageDir, { recursive: true });
+    const name = `news-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}.${real}`;
+    fs.writeFileSync(path.join(newsImageDir, name), req.body, { mode: 0o644 });
+    res.json({ ok: true, imageUrl: `${NEWS_IMAGE_PREFIX}${name}` });
+  }
 );
 
 // ---- 退会(アカウント削除)申請 ----

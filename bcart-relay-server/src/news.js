@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 
 export const DEFAULT_NEWS_FILE = fileURLToPath(new URL('../data/news.json', import.meta.url));
 export const LIMITS = { id: 64, category: 20, title: 100, body: 5000, url: 500, items: 200 };
@@ -108,6 +109,10 @@ export function createNewsSource(file = DEFAULT_NEWS_FILE, log = console) {
   }
   return {
     file: path.resolve(file),
+    /** 管理画面から書き換えた直後に、次の get() で必ず読み直す */
+    invalidate() {
+      sig = null;
+    },
     get() {
       let st;
       try {
@@ -136,3 +141,75 @@ export function createNewsSource(file = DEFAULT_NEWS_FILE, log = console) {
     },
   };
 }
+
+// ===================== 管理画面(書き込み側)用 =====================
+
+/**
+ * news.json の生の項目配列を読む(検証・整形はしない。不正な項目も保持して書き戻すため)。
+ * ファイルが無ければ { items: [], exists: false }。JSONが壊れていれば { broken: '理由' }。
+ */
+export function readRawItems(file = DEFAULT_NEWS_FILE) {
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return { items: [], exists: false };
+    return { broken: err.message };
+  }
+  try {
+    const doc = JSON.parse(text);
+    const list = Array.isArray(doc) ? doc : doc && Array.isArray(doc.items) ? doc.items : null;
+    if (!list) return { broken: '"items" の配列が見つかりません' };
+    return { items: list, exists: true };
+  } catch (err) {
+    return { broken: err.message };
+  }
+}
+
+/**
+ * 原子的に書き込む: 一時ファイルに書く → 直前の内容を .bak にコピー → rename で置き換え。
+ * 途中でサーバーが落ちても news.json が半端な状態になることはない。
+ */
+export function writeItemsAtomic(file, items) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}-${randomBytes(3).toString('hex')}`;
+  const json = JSON.stringify({ items }, null, 2) + '\n';
+  try {
+    fs.writeFileSync(tmp, json, { mode: 0o644 });
+    if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.bak`);
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {}
+    throw err;
+  }
+}
+
+/** 管理画面の入力から保存用の項目を作る。{ item } か { errors } を返す。 */
+export function buildItem(input, id) {
+  const src = input && typeof input === 'object' ? input : {};
+  const str = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v));
+  const item = {
+    id,
+    date: str(src.date).trim(),
+    category: str(src.category).trim(),
+    title: str(src.title).trim(),
+    body: str(src.body).replace(/\r\n/g, '\n'),
+    imageUrl: str(src.imageUrl).trim() || null,
+    important: src.important === true,
+    linkUrl: str(src.linkUrl).trim() || null,
+  };
+  const errors = validateItem(item);
+  return errors.length ? { errors } : { item };
+}
+
+/** 自動ID: n-20261129-a1b2c3 */
+export function newId(date, existing = new Set()) {
+  for (;;) {
+    const id = `n-${String(date).replace(/-/g, '')}-${randomBytes(3).toString('hex')}`;
+    if (!existing.has(id)) return id;
+  }
+}
+
+export const NEWS_IMAGE_PREFIX = '/assets/news/';
